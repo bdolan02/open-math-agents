@@ -1151,4 +1151,239 @@ theorem graham_H1 : ∀ n : ℕ, Erdos1052.IsUnitaryPerfect n →
     decide
 
 
+/-
+# Karttunen's A325963 on integers with squarefree odd part
+
+Antti Karttunen posed the question and listed the five values in OEIS A325963
+and A325977 (https://oeis.org/A325963 and https://oeis.org/A325977).
+The classification below applies S. W. Graham's 1989 theorem
+through adammcarter's Lean formalization above (upstream PR #664, including
+596050's subsequent reuse of the parent reduction). The divisor sums use the
+conventions of max-otc's A363082 statement. The application to A325963,
+the factor-four identity and the Lean proofs below are contributed by
+bdolan02 with Codex (gpt-6.2-astra).
+-/
+
+namespace KarttunenSquarefreeOddPart
+
+/-- Sum of all unitary divisors, including the number itself. -/
+def unitarySum (n : ℕ) : ℕ :=
+  ∑ d ∈ n.divisors.filter (fun d => Nat.Coprime d (n / d)), d
+
+/-- Sum of all squarefree divisors, including 1 for a positive input. -/
+def sqfreeDivSum (n : ℕ) : ℕ :=
+  ∑ d ∈ n.divisors.filter (fun d => Squarefree d), d
+
+private def divisorProduct (s : ℕ) := ∏ p ∈ s.primeFactors, (1 + p)
+
+private theorem sqfreeDivSum_eq_product {n : ℕ} (hn : n ≠ 0) :
+    sqfreeDivSum n = divisorProduct n := by
+  unfold sqfreeDivSum divisorProduct
+  rw [Nat.sum_divisors_filter_squarefree hn (f := fun d => d), Finset.prod_one_add,
+    UniqueFactorizationMonoid.toFinset_normalizedFactors,
+    UniqueFactorizationMonoid.primeFactors_eq_natPrimeFactors]
+  simp only [Finset.prod_val, id_def]
+
+private theorem squarefree_unitary {s : ℕ} (hs : Squarefree s) :
+    unitarySum s = divisorProduct s := by
+  rw [unitarySum, OMA.R_Erdos1052_erdos_1052_R1.sum_udiv_eq_prod hs.ne_zero]
+  apply Finset.prod_congr rfl
+  intro p hp
+  have he : s.factorization p = 1 := le_antisymm (hs.natFactorization_le_one p)
+    ((Nat.prime_of_mem_primeFactors hp).factorization_pos_of_dvd hs.ne_zero
+      (Nat.dvd_of_mem_primeFactors hp))
+  rw [he, pow_one]
+
+private theorem strict_product {s : ℕ} (hs : Squarefree s) (h : 1 < s) :
+    s < divisorProduct s := by
+  conv_lhs => rw [← Nat.prod_primeFactors_of_squarefree hs]
+  exact Finset.prod_lt_prod_of_nonempty (fun p hp => (Nat.prime_of_mem_primeFactors hp).pos)
+    (fun p _ => by omega) (Nat.nonempty_primeFactors.mpr h)
+
+private theorem two_exponent {a s : ℕ} (ho : ¬ 2 ∣ s) (hs : s ≠ 0) :
+    (2 ^ a * s).factorization 2 = a := by
+  rw [Nat.factorization_mul (pow_ne_zero _ two_ne_zero) hs, Finsupp.add_apply,
+    Nat.Prime.factorization_pow Nat.prime_two, Finsupp.single_eq_same,
+    Nat.factorization_eq_zero_of_not_dvd ho, add_zero]
+
+private theorem odd_part_at_power {a s : ℕ} (ho : ¬ 2 ∣ s) (hs : s ≠ 0) :
+    (2 ^ a * s) / 2 ^ padicValNat 2 (2 ^ a * s) = s := by
+  rw [← Nat.factorization_def _ Nat.prime_two, two_exponent ho hs]
+  exact Nat.mul_div_cancel_left _ (pow_pos (by decide) _)
+
+/-- For an odd squarefree s and a positive exponent, the two sums differ
+only in the factor contributed by 2. -/
+private theorem sums_at_power {a s : ℕ} (ha : 0 < a) (ho : ¬ 2 ∣ s)
+    (hs : Squarefree s) :
+    unitarySum (2 ^ a * s) = (2 ^ a + 1) * divisorProduct s ∧
+    sqfreeDivSum (2 ^ a * s) = 3 * divisorProduct s := by
+  have hpow : (2 : ℕ) ^ a ≠ 0 := pow_ne_zero _ two_ne_zero
+  have hn := mul_ne_zero hpow hs.ne_zero
+  have hodd : ∀ p ∈ s.primeFactors, p ≠ 2 := fun p hp e =>
+    ho (e ▸ Nat.dvd_of_mem_primeFactors hp)
+  have hdis : Disjoint ({2} : Finset ℕ) s.primeFactors :=
+    Finset.disjoint_singleton_left.mpr (fun h => hodd 2 h rfl)
+  have support : (2 ^ a * s).primeFactors = {2} ∪ s.primeFactors := by
+    rw [Nat.primeFactors_mul hpow hs.ne_zero, Nat.primeFactors_prime_pow ha.ne' Nat.prime_two]
+  have odd_exponents : ∀ p ∈ s.primeFactors, (2 ^ a * s).factorization p = 1 := by
+    intro p hp
+    rw [Nat.factorization_mul hpow hs.ne_zero, Finsupp.add_apply,
+      Nat.Prime.factorization_pow Nat.prime_two, Finsupp.single_eq_of_ne (hodd p hp), zero_add]
+    exact le_antisymm (hs.natFactorization_le_one p)
+      ((Nat.prime_of_mem_primeFactors hp).factorization_pos_of_dvd hs.ne_zero
+        (Nat.dvd_of_mem_primeFactors hp))
+  constructor
+  · rw [unitarySum, OMA.R_Erdos1052_erdos_1052_R1.sum_udiv_eq_prod hn, support,
+      Finset.prod_union hdis, Finset.prod_singleton, two_exponent ho hs.ne_zero,
+      Nat.add_comm 1 (2 ^ a)]
+    exact congrArg ((2 ^ a + 1) * ·)
+      (Finset.prod_congr rfl fun p hp => by rw [odd_exponents p hp, pow_one])
+  · rw [sqfreeDivSum_eq_product hn, divisorProduct, support, Finset.prod_union hdis,
+      Finset.prod_singleton]
+    rfl
+
+private theorem quarter_at_power (k s : ℕ) :
+    2 ^ (k + 2) * s / 4 = 2 ^ k * s := by
+  rw [show 2 ^ (k + 2) * s = (2 ^ k * s) * 4 by ring, Nat.mul_div_cancel _ (by decide)]
+
+private theorem four_at_power {k s : ℕ} (hk : 0 < k) (ho : ¬ 2 ∣ s)
+    (hs : Squarefree s) :
+    unitarySum (2 ^ (k + 2) * s) + sqfreeDivSum (2 ^ (k + 2) * s) =
+      4 * unitarySum (2 ^ k * s) := by
+  obtain ⟨hu, hq⟩ := sums_at_power (a := k + 2) (by omega) ho hs
+  rw [hu, hq, (sums_at_power hk ho hs).1]
+  ring
+
+private theorem unitary_perfect_iff {t : ℕ} (ht : 0 < t) :
+    Erdos1052.IsUnitaryPerfect t ↔ unitarySum t = 2 * t := by
+  rw [unitarySum, OMA.R_Erdos1052_erdos_1052_R1.sum_udiv_eq_sum_proper_add ht.ne']
+  unfold Erdos1052.IsUnitaryPerfect
+  omega
+
+private theorem quarter_decomposition {n : ℕ} (hn : 0 < n) (h8 : 8 ∣ n)
+    (hs : Squarefree (n / 2 ^ padicValNat 2 n)) :
+    ∃ k s : ℕ, 0 < k ∧ ¬ 2 ∣ s ∧ Squarefree s ∧ 2 ^ (k + 2) * s = n := by
+  rw [← Nat.factorization_def n Nat.prime_two] at hs
+  have ha : 3 ≤ n.factorization 2 := (Nat.prime_two.pow_dvd_iff_le_factorization hn.ne').mp h8
+  refine ⟨n.factorization 2 - 2, n / 2 ^ n.factorization 2, by omega,
+    Nat.not_dvd_ordCompl Nat.prime_two hn.ne', hs, ?_⟩
+  rw [show n.factorization 2 - 2 + 2 = n.factorization 2 by omega]
+  exact Nat.ordProj_mul_ordCompl_eq_self n 2
+
+/-- On multiples of eight with squarefree odd part, the two sums at n together
+equal four times the unitary divisor sum of its quarter. -/
+theorem four_times_quarter {n : ℕ} (hn : 0 < n) (h8 : 8 ∣ n)
+    (hs : Squarefree (n / 2 ^ padicValNat 2 n)) :
+    unitarySum n + sqfreeDivSum n = 4 * unitarySum (n / 4) := by
+  obtain ⟨k, s, hk, ho, hsf, rfl⟩ := quarter_decomposition hn h8 hs
+  rw [quarter_at_power]
+  exact four_at_power hk ho hsf
+
+/-- The A325963 equality at such an n is equivalent, in both directions,
+to unitary perfection of its quarter. -/
+theorem quarter_iff {n : ℕ} (hn : 0 < n) (h8 : 8 ∣ n)
+    (hs : Squarefree (n / 2 ^ padicValNat 2 n)) :
+    unitarySum n + sqfreeDivSum n = 2 * n ↔ Erdos1052.IsUnitaryPerfect (n / 4) := by
+  rw [four_times_quarter hn h8 hs, unitary_perfect_iff (by omega : 0 < n / 4)]
+  omega
+
+private theorem small_power_cases {a s : ℕ} (ha : a < 3) (ho : ¬ 2 ∣ s)
+    (hs : Squarefree s)
+    (balance : unitarySum (2 ^ a * s) + sqfreeDivSum (2 ^ a * s) = 2 * (2 ^ a * s)) :
+    2 ^ a * s = 1 ∨ 2 ^ a * s = 4 := by
+  have spos : 0 < s := Nat.pos_of_ne_zero hs.ne_zero
+  have lower : s ≤ divisorProduct s := by
+    by_cases h1 : s = 1
+    · simp [h1, divisorProduct]
+    · exact (strict_product hs (by omega)).le
+  have eq_one : divisorProduct s = s → s = 1 := by
+    intro eq
+    by_contra h
+    have := strict_product hs (by omega)
+    omega
+  interval_cases a
+  · simp only [pow_zero, one_mul] at balance ⊢
+    rw [squarefree_unitary hs, sqfreeDivSum_eq_product hs.ne_zero] at balance
+    exact Or.inl (eq_one (by omega))
+  · obtain ⟨hu, hq⟩ := sums_at_power (a := 1) (by decide) ho hs
+    rw [hu, hq] at balance
+    norm_num at balance
+    omega
+  · obtain ⟨hu, hq⟩ := sums_at_power (a := 2) (by decide) ho hs
+    rw [hu, hq] at balance
+    norm_num at balance ⊢
+    have := eq_one (by omega)
+    omega
+
+private theorem listed_witnesses {n : ℕ}
+    (listed : n = 1 ∨ n = 4 ∨ n = 24 ∨ n = 240 ∨ n = 349440) :
+    0 < n ∧ Squarefree (n / 2 ^ padicValNat 2 n) ∧ unitarySum n + sqfreeDivSum n = 2 * n := by
+  have via_products (t : ℕ) (ht : 0 < t) (hs : Squarefree (t / 2 ^ t.factorization 2))
+      (hprod : (∏ p ∈ t.primeFactors, (1 + p ^ t.factorization p)) + divisorProduct t = 2 * t) :
+      0 < t ∧ Squarefree (t / 2 ^ padicValNat 2 t) ∧ unitarySum t + sqfreeDivSum t = 2 * t := by
+    refine ⟨ht, ?_, ?_⟩
+    · rwa [← Nat.factorization_def t Nat.prime_two]
+    · rwa [unitarySum, OMA.R_Erdos1052_erdos_1052_R1.sum_udiv_eq_prod ht.ne',
+        sqfreeDivSum_eq_product ht.ne']
+  rcases listed with rfl | rfl | rfl | rfl | rfl <;> apply via_products <;> decide +kernel
+
+/-- Exactly the five listed A325963 values occur among all positive integers
+with squarefree odd part. There is no size bound on n. -/
+theorem classification {n : ℕ} (hn : 0 < n) (hs : Squarefree (n / 2 ^ padicValNat 2 n)) :
+    unitarySum n + sqfreeDivSum n = 2 * n ↔
+      n = 1 ∨ n = 4 ∨ n = 24 ∨ n = 240 ∨ n = 349440 := by
+  constructor
+  · intro balance
+    by_cases h8 : 8 ∣ n
+    · have perfect := (quarter_iff hn h8 hs).mp balance
+      obtain ⟨k, s, _, ho, hsf, hm⟩ := quarter_decomposition hn h8 hs
+      have quarter_sf : Squarefree (n / 4 / 2 ^ padicValNat 2 (n / 4)) := by
+        rw [← hm, quarter_at_power, odd_part_at_power ho hsf.ne_zero]
+        exact hsf
+      rcases graham_H1 (n / 4) perfect quarter_sf with h | h | h <;> omega
+    · rw [← Nat.factorization_def n Nat.prime_two] at hs
+      have small : n.factorization 2 < 3 := by
+        by_contra! h
+        exact h8 ((Nat.prime_two.pow_dvd_iff_le_factorization hn.ne').mpr h)
+      have hm := Nat.ordProj_mul_ordCompl_eq_self n 2
+      obtain h | h := small_power_cases small (Nat.not_dvd_ordCompl Nat.prime_two hn.ne') hs
+        (by simpa only [hm] using balance)
+      · exact Or.inl (hm ▸ h)
+      · exact Or.inr (Or.inl (hm ▸ h))
+  · exact fun h => (listed_witnesses h).2.2
+
+/-- Exact set intersection, including positivity and the odd-part hypothesis
+for each listed witness. -/
+theorem intersection (n : ℕ) :
+    (0 < n ∧ Squarefree (n / 2 ^ padicValNat 2 n) ∧ unitarySum n + sqfreeDivSum n = 2 * n) ↔
+      n = 1 ∨ n = 4 ∨ n = 24 ∨ n = 240 ∨ n = 349440 := by
+  exact ⟨fun ⟨hn, hs, h⟩ => (classification hn hs).mp h, listed_witnesses⟩
+
+/-- A325963 as stated by OEIS, with both differences taken in the integers. -/
+theorem signed_intersection (n : ℕ) :
+    (0 < n ∧ Squarefree (n / 2 ^ padicValNat 2 n) ∧
+      (unitarySum n : ℤ) - n = (n : ℤ) - sqfreeDivSum n) ↔
+      n = 1 ∨ n = 4 ∨ n = 24 ∨ n = 240 ∨ n = 349440 := by
+  have signed : (unitarySum n : ℤ) - n = (n : ℤ) - sqfreeDivSum n ↔
+      unitarySum n + sqfreeDivSum n = 2 * n := by omega
+  rw [signed]
+  exact intersection n
+
+/-- Every further positive solution has an odd prime square divisor. -/
+theorem odd_prime_square_of_further_solution {n : ℕ} (hn : 0 < n)
+    (balance : unitarySum n + sqfreeDivSum n = 2 * n)
+    (unlisted : ¬ (n = 1 ∨ n = 4 ∨ n = 24 ∨ n = 240 ∨ n = 349440)) :
+    ∃ p : ℕ, p.Prime ∧ p ≠ 2 ∧ p ^ 2 ∣ n := by
+  have nonsq : ¬ Squarefree (n / 2 ^ padicValNat 2 n) :=
+    fun hs => unlisted ((classification hn hs).mp balance)
+  rw [← Nat.factorization_def n Nat.prime_two, Nat.squarefree_iff_prime_squarefree] at nonsq
+  push Not at nonsq
+  obtain ⟨p, hp, hd⟩ := nonsq
+  refine ⟨p, hp, ?_, ?_⟩
+  · rintro rfl
+    exact Nat.not_dvd_ordCompl Nat.prime_two hn.ne' ((dvd_mul_right 2 2).trans hd)
+  · simpa only [pow_two] using hd.trans (Nat.ordCompl_dvd n 2)
+
+end KarttunenSquarefreeOddPart
+
 theorem OMA.solution : OMA.R_Erdos1052_erdos_1052_R1.H1 := graham_H1
